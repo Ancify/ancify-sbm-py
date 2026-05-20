@@ -311,18 +311,31 @@ class TcpTransport:
         On clean EOF / mid-frame loss the loop either ends (server side or
         always_reconnect off) or transitions to reconnect (client side with
         always_reconnect on), then resumes once a new reader is attached.
+
+        Pre-connect: the receive loop waits for the first connect to complete
+        before reading. This lets ClientSocket call ``start_receiving()`` in
+        its constructor (matching C#/TS parity) even though connect happens
+        later — without this the loop would bail immediately.
         """
+        if not self._is_server and self._connected_event is None:
+            self._connected_event = asyncio.Event()
+
         while not self._disposed:
             reader = self._reader
             if reader is None:
-                if self._is_server or not self.always_reconnect:
+                if self._is_server:
                     return
-                # Wait for reconnect.
+                # Client side: wait for the first connect (or a reconnect)
+                # to attach a reader. If neither will ever happen (transport
+                # disposed), the loop exits in the next iteration.
                 if self._connected_event is None:
                     return
                 try:
                     await asyncio.wait_for(self._connected_event.wait(), timeout=self.max_connect_wait_time)
                 except asyncio.TimeoutError:
+                    return
+                # Re-check disposal after the wait.
+                if self._disposed:
                     return
                 continue
 
