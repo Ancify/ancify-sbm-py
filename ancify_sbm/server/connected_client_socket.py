@@ -66,10 +66,26 @@ class ConnectedClientSocket(SbmSocket):
                     if not result.success:
                         self._auth_status = AuthStatus.FAILED
                         if not result.is_connection_allowed:
+                            # Send the typed Success=false reply BEFORE closing.
+                            # The C# and TS ports close first and then return the
+                            # reply, which means the outer dispatcher tries to
+                            # send on a disposed transport and the client sees a
+                            # bare drop instead of a typed auth-rejected reply
+                            # (SDK finding #2).
+                            reply = Message.from_reply(message, {"Success": False})
+                            reply.sender_id = self._client_id
+                            try:
+                                await self._transport.send_async(reply)
+                            except Exception:
+                                logger.debug(
+                                    "Failed to send auth-reject reply before close",
+                                    exc_info=True,
+                                )
                             try:
                                 self._transport.close()
                             except Exception:
                                 pass
+                            return None
                         return Message.from_reply(message, {"Success": False})
                 except Exception:
                     logger.exception("Auth handler raised; rejecting client")
