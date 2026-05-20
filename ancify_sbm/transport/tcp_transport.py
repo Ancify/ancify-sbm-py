@@ -102,6 +102,14 @@ class TcpTransport:
         self.max_connect_wait_time: float = 60.0
         self.max_frame_size: int = MAX_FRAME_BYTES
         self.read_timeout: float = 60.0
+        # Transport-internal reconnect tuning. Defaults match the original
+        # hardcoded values, so existing callers see no behavior change. The
+        # AMDS SDK overrides these from AmdsConfig.reconnect_* to honour
+        # SPEC §12 properly (the C#/TS ports leave them hardcoded — see
+        # project_amds_sdk SBM finding #1).
+        self.reconnect_backoff_initial: float = 0.1
+        self.reconnect_backoff_max: float = 60.0
+        self.reconnect_max_attempts: Optional[int] = None
 
         self._disposed = False
         self._dispose_lock = threading.Lock()
@@ -251,8 +259,8 @@ class TcpTransport:
 
         try:
             await self.connect_async(
-                max_retries=2**31 - 1,
-                delay_seconds=0.1,
+                max_retries=(self.reconnect_max_attempts if self.reconnect_max_attempts is not None else 2**31 - 1),
+                delay_seconds=self.reconnect_backoff_initial,
                 is_reconnect=True,
             )
             task.set_result(None)
